@@ -4,6 +4,9 @@
 # server. Connection to Bluez is using DBus. Adapted from the HRS and Battery
 # GATT server example.
 
+import time
+import datetime
+import zoneinfo
 
 import dbus
 import dbus.exceptions
@@ -16,11 +19,6 @@ try:
 except ImportError:
     import gobject as GObject
 
-# TODO: remove
-# import sys
-
-import time
-
 BLUEZ_SERVICE_NAME = 'org.bluez'
 GATT_MANAGER_IFACE = 'org.bluez.GattManager1'
 DBUS_OM_IFACE = 'org.freedesktop.DBus.ObjectManager'
@@ -28,7 +26,6 @@ DBUS_PROP_IFACE = 'org.freedesktop.DBus.Properties'
 
 GATT_SERVICE_IFACE = 'org.bluez.GattService1'
 GATT_CHRC_IFACE = 'org.bluez.GattCharacteristic1'
-GATT_DESC_IFACE = 'org.bluez.GattDescriptor1'
 
 
 class InvalidArgsException(dbus.exceptions.DBusException):
@@ -37,18 +34,6 @@ class InvalidArgsException(dbus.exceptions.DBusException):
 
 class NotSupportedException(dbus.exceptions.DBusException):
     _dbus_error_name = 'org.bluez.Error.NotSupported'
-
-
-class NotPermittedException(dbus.exceptions.DBusException):
-    _dbus_error_name = 'org.bluez.Error.NotPermitted'
-
-
-class InvalidValueLengthException(dbus.exceptions.DBusException):
-    _dbus_error_name = 'org.bluez.Error.InvalidValueLength'
-
-
-class FailedException(dbus.exceptions.DBusException):
-    _dbus_error_name = 'org.bluez.Error.Failed'
 
 
 class Application(dbus.service.Object):
@@ -209,69 +194,30 @@ class Characteristic(dbus.service.Object):
         pass
 
 
-class Descriptor(dbus.service.Object):
-    """
-    org.bluez.GattDescriptor1 interface implementation
-    """
-    def __init__(self, bus, index, uuid, flags, characteristic):
-        self.path = characteristic.path + '/desc' + str(index)
-        self.bus = bus
-        self.uuid = uuid
-        self.flags = flags
-        self.chrc = characteristic
-        dbus.service.Object.__init__(self, bus, self.path)
-
-    def get_properties(self):
-        return {
-                GATT_DESC_IFACE: {
-                        'Characteristic': self.chrc.get_path(),
-                        'UUID': self.uuid,
-                        'Flags': self.flags,
-                }
-        }
-
-    def get_path(self):
-        return dbus.ObjectPath(self.path)
-
-    @dbus.service.method(DBUS_PROP_IFACE,
-                         in_signature='s',
-                         out_signature='a{sv}')
-    def GetAll(self, interface):
-        if interface != GATT_DESC_IFACE:
-            raise InvalidArgsException()
-
-        return self.get_properties()[GATT_DESC_IFACE]
-
-    @dbus.service.method(GATT_DESC_IFACE,
-                         in_signature='a{sv}',
-                         out_signature='ay')
-    def ReadValue(self, options):
-        logging.error('Default ReadValue called, returning error')
-        raise NotSupportedException()
-
-    @dbus.service.method(GATT_DESC_IFACE, in_signature='aya{sv}')
-    def WriteValue(self, value, options):
-        logging.error('Default WriteValue called, returning error')
-        raise NotSupportedException()
-
-
 class CurrentTimeService(Service):
     """
-    Fake Battery service that emulates a draining battery.
+    Current Time Service
 
+    This exposes current time towards a GATT client.
+
+    See <https://www.bluetooth.com/specifications/specs/html/?src=CTS_v1.1.0/out/en/index-en.html>.
     """
     CURRENT_TIME_UUID = '1805'
 
     def __init__(self, bus, index):
         Service.__init__(self, bus, index, self.CURRENT_TIME_UUID, True)
         self.add_characteristic(CurrentTimeCharacteristic(bus, 0, self))
+        self.add_characteristic(LocalTimeInformationCharacteristic(bus, 1, self))
 
 
 class CurrentTimeCharacteristic(Characteristic):
     """
-    Fake Battery Level characteristic. The battery level is drained by 2 points
-    every 5 seconds.
+    The current time.
 
+    See <https://www.bluetooth.com/specifications/specs/html/?src=CTS_v1.1.0/out/en/index-en.html#UUID-68c39a21-05cb-9240-9ebe-bfda5dd4bd08>
+
+    While this is required to be notifying by the specification, we'd need to
+    watch for clock jumps in the system clock, and we don't do that yet.
     """
     CURRENT_TIME_UUID = '2a2B'
 
@@ -285,16 +231,16 @@ class CurrentTimeCharacteristic(Characteristic):
         GObject.timeout_add(5000, self.notify_time)
 
     def current_time_bytes(self):
-        dt = time.localtime()
-        year = dt.tm_year.to_bytes(2, 'little')
+        now = datetime.datetime.now()
+        year = now.year.to_bytes(2, 'little')
         value = list([dbus.Byte(b) for b in year])
-        value.append(dbus.Byte(dt.tm_mon))
-        value.append(dbus.Byte(dt.tm_mday))
-        value.append(dbus.Byte(dt.tm_hour))
-        value.append(dbus.Byte(dt.tm_min))
-        value.append(dbus.Byte(dt.tm_sec))
-        value.append(dbus.Byte(dt.tm_wday))
-        value.append(dbus.Byte(0))
+        value.append(dbus.Byte(now.month))
+        value.append(dbus.Byte(now.day))
+        value.append(dbus.Byte(now.hour))
+        value.append(dbus.Byte(now.minute))
+        value.append(dbus.Byte(now.second))
+        value.append(dbus.Byte(now.weekday()))
+        value.append(dbus.Byte(int(256 * (now.microsecond / 1000000))))
         value.append(dbus.Byte(1))
         return value
 
@@ -332,7 +278,58 @@ class CurrentTimeCharacteristic(Characteristic):
         self.notifying = False
 
 
-class server(object):
+class LocalTimeInformationCharacteristic(Characteristic):
+    """
+    Information on the time zone the current time comes from
+
+    See <https://www.bluetooth.com/specifications/specs/html/?src=CTS_v1.1.0/out/en/index-en.html#UUID-32f07ddc-2299-6db8-794d-55dc58d45e76>
+    and <https://btprodspecificationrefs.blob.core.windows.net/gatt-specification-supplement/GATT_Specification_Supplement.pdf#HeadingTwo.-1.0.3.146>.
+    """
+    LOCAL_TIME_INFORMATION_UUID = '2a0f'
+
+    def __init__(self, bus, index, service):
+        Characteristic.__init__(
+                self, bus, index,
+                self.LOCAL_TIME_INFORMATION_UUID,
+                ['read'],
+                service)
+
+    @staticmethod
+    def seconds_to_15min(delta):
+        """BLE runs on the assumption that time zones work in 15min increments.
+
+        This function converts to that, and and raises a warning if the
+        conversion is not exact."""
+        (quarters, error) = divmod(int(delta.total_seconds()), 15 * 60)
+        if error or delta.microseconds:
+            logging.warn(f"Lossily rounding down time zone offset to 15 minutes, {error =} + {delta.microseconds}/10^6 seconds")
+        return quarters
+
+    def ReadValue(self, options):
+        # time.localtime() does tell us the total offset and whether we're on
+        # DST, but it does not tell us how much of that offset is due to DST
+        # (and BLE models DST offsets to be anyh of 0.5h, 1h and 2h)
+        #
+        # Synchronizing this to the local time value obtained through he
+        # Current Time Characteristic is up to the application; that
+        # application can either go YOLO read them in any order, or read the
+        # local time information, the current time, and the local time
+        # information again until the local time information is stable, and
+        # then it knows what to make of the read current time.
+        now = datetime.datetime.now(datetime.UTC)
+
+        # This is available on Linux only, but so is bluez.
+        myzone = zoneinfo.ZoneInfo('localtime')
+
+        dst = self.seconds_to_15min(myzone.dst(now))
+        offset = self.seconds_to_15min(myzone.utcoffset(now))
+
+        ble_time_zone = offset - dst
+        value = bytes([ble_time_zone & 0xff, dst & 0xff])
+        logging.info(f"Supplying local time information: {ble_time_zone}*15min for location + {dst}*15min for DST = h'{value.hex()}'")
+        return value
+
+class server:
 
     def register_app_cb(self):
         logging.info('GATT application registered')
