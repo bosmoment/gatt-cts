@@ -206,6 +206,7 @@ class CurrentTimeService(Service):
     def __init__(self, bus, index):
         Service.__init__(self, bus, index, self.CURRENT_TIME_UUID, True)
         self.add_characteristic(CurrentTimeCharacteristic(bus, 0, self))
+        self.add_characteristic(LocalTimeInformationCharacteristic(bus, 1, self))
 
 
 class CurrentTimeCharacteristic(Characteristic):
@@ -275,6 +276,28 @@ class CurrentTimeCharacteristic(Characteristic):
 
         self.notifying = False
 
+
+class LocalTimeInformationCharacteristic(Characteristic):
+    """
+    Information on the time zone the current time comes from
+
+    See <https://www.bluetooth.com/specifications/specs/html/?src=CTS_v1.1.0/out/en/index-en.html#UUID-32f07ddc-2299-6db8-794d-55dc58d45e76>
+    and <https://btprodspecificationrefs.blob.core.windows.net/gatt-specification-supplement/GATT_Specification_Supplement.pdf#HeadingTwo.-1.0.3.146>.
+    """
+    LOCAL_TIME_INFORMATION_UUID = '2a0f'
+
+    def __init__(self, bus, index, service):
+        Characteristic.__init__(
+                self, bus, index,
+                self.LOCAL_TIME_INFORMATION_UUID,
+                ['read'],
+                service)
+
+    def ReadValue(self, options):
+        # This won't age well...
+        value = bytes.fromhex("0404")
+        logging.info("Supplying local time information")
+        return value
 
 class server:
 
