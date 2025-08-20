@@ -4,6 +4,9 @@
 # server. Connection to Bluez is using DBus. Adapted from the HRS and Battery
 # GATT server example.
 
+import time
+import datetime
+import zoneinfo
 
 import dbus
 import dbus.exceptions
@@ -15,8 +18,6 @@ try:
     from gi.repository import GObject
 except ImportError:
     import gobject as GObject
-
-import time
 
 BLUEZ_SERVICE_NAME = 'org.bluez'
 GATT_MANAGER_IFACE = 'org.bluez.GattManager1'
@@ -293,10 +294,39 @@ class LocalTimeInformationCharacteristic(Characteristic):
                 ['read'],
                 service)
 
+    @staticmethod
+    def seconds_to_15min(delta):
+        """BLE runs on the assumption that time zones work in 15min increments.
+
+        This function converts to that, and and raises a warning if the
+        conversion is not exact."""
+        (quarters, error) = divmod(int(delta.total_seconds()), 15 * 60)
+        if error or delta.microseconds:
+            logging.warn(f"Lossily rounding down time zone offset to 15 minutes, {error =} + {delta.microseconds}/10^6 seconds")
+        return quarters
+
     def ReadValue(self, options):
-        # This won't age well...
-        value = bytes.fromhex("0404")
-        logging.info("Supplying local time information")
+        # time.localtime() does tell us the total offset and whether we're on
+        # DST, but it does not tell us how much of that offset is due to DST
+        # (and BLE models DST offsets to be anyh of 0.5h, 1h and 2h)
+        #
+        # Synchronizing this to the local time value obtained through he
+        # Current Time Characteristic is up to the application; that
+        # application can either go YOLO read them in any order, or read the
+        # local time information, the current time, and the local time
+        # information again until the local time information is stable, and
+        # then it knows what to make of the read current time.
+        now = datetime.datetime.now(datetime.UTC)
+
+        # This is available on Linux only, but so is bluez.
+        myzone = zoneinfo.ZoneInfo('localtime')
+
+        dst = self.seconds_to_15min(myzone.dst(now))
+        offset = self.seconds_to_15min(myzone.utcoffset(now))
+
+        ble_time_zone = offset - dst
+        value = bytes([ble_time_zone & 0xff, dst & 0xff])
+        logging.info(f"Supplying local time information: {ble_time_zone}*15min for location + {dst}*15min for DST = h'{value.hex()}'")
         return value
 
 class server:
