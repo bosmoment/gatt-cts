@@ -231,16 +231,16 @@ class CurrentTimeCharacteristic(Characteristic):
         GObject.timeout_add(5000, self.notify_time)
 
     def current_time_bytes(self):
-        dt = time.localtime()
-        year = dt.tm_year.to_bytes(2, 'little')
+        now = datetime.datetime.now()
+        year = now.year.to_bytes(2, 'little')
         value = list([dbus.Byte(b) for b in year])
-        value.append(dbus.Byte(dt.tm_mon))
-        value.append(dbus.Byte(dt.tm_mday))
-        value.append(dbus.Byte(dt.tm_hour))
-        value.append(dbus.Byte(dt.tm_min))
-        value.append(dbus.Byte(dt.tm_sec))
-        value.append(dbus.Byte(dt.tm_wday))
-        value.append(dbus.Byte(0))
+        value.append(dbus.Byte(now.month))
+        value.append(dbus.Byte(now.day))
+        value.append(dbus.Byte(now.hour))
+        value.append(dbus.Byte(now.minute))
+        value.append(dbus.Byte(now.second))
+        value.append(dbus.Byte(now.weekday()))
+        value.append(dbus.Byte(int(256 * (now.microsecond / 1000000))))
         value.append(dbus.Byte(1))
         return value
 
