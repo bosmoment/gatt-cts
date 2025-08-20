@@ -257,8 +257,11 @@ class Descriptor(dbus.service.Object):
 
 class CurrentTimeService(Service):
     """
-    Fake Battery service that emulates a draining battery.
+    Current Time Service
 
+    This exposes current time towards a GATT client.
+
+    See <https://www.bluetooth.com/specifications/specs/html/?src=CTS_v1.1.0/out/en/index-en.html>.
     """
     CURRENT_TIME_UUID = '1805'
 
@@ -269,9 +272,12 @@ class CurrentTimeService(Service):
 
 class CurrentTimeCharacteristic(Characteristic):
     """
-    Fake Battery Level characteristic. The battery level is drained by 2 points
-    every 5 seconds.
+    The current time.
 
+    See <https://www.bluetooth.com/specifications/specs/html/?src=CTS_v1.1.0/out/en/index-en.html#UUID-68c39a21-05cb-9240-9ebe-bfda5dd4bd08>
+
+    While this is required to be notifying by the specification, we'd need to
+    watch for clock jumps in the system clock, and we don't do that yet.
     """
     CURRENT_TIME_UUID = '2a2B'
 
